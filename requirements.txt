@@ -1,0 +1,5 @@
+# Desktop (Windows / Linux / macOS)
+panda3d>=1.10.14
+arabic-reshaper
+python-bidi==0.4.2
+six

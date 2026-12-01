@@ -1,0 +1,89 @@
+name: Build Android APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Syntax check
+        run: python -m py_compile main.py capsule_strike/game.py
+
+      - name: Install Panda3D (dev build with Android support)
+        run: |
+          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install --pre --extra-index-url https://archive.panda3d.org/ panda3d
+
+      - name: Android SDK build-tools on PATH
+        run: |
+          SDK="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          BT=$(ls "$SDK/build-tools" | sort -V | tail -1)
+          echo "$SDK/build-tools/$BT" >> "$GITHUB_PATH"
+
+      - name: Download Panda3D Android wheel
+        run: |
+          mkdir -p wheels
+          W=panda3d-1.11.0-cp313-cp313-android_arm64.whl
+          curl -fL "https://rdb.name/$W" -o "wheels/$W" \
+            || curl -fL "https://rdb.name/panda3d-1.11.0-cp313-cp313-android_arm64-r26b.whl" -o "wheels/$W"
+          ls -l wheels
+
+      - name: Persian font (optional)
+        run: |
+          mkdir -p fonts
+          curl -fL https://github.com/rastikerdar/vazirmatn/raw/master/fonts/ttf/Vazirmatn-Regular.ttf -o fonts/Vazirmatn-Regular.ttf \
+            || curl -fL https://cdn.jsdelivr.net/gh/rastikerdar/vazirmatn@master/fonts/ttf/Vazirmatn-Regular.ttf -o fonts/Vazirmatn-Regular.ttf \
+            || echo "font download failed - game falls back to the default font"
+          ls -l fonts
+
+      - name: Persian text shaping libraries (pure Python)
+        run: |
+          python -m pip install --no-compile --target _vend arabic-reshaper "python-bidi==0.4.2" six
+          find _vend -maxdepth 1 -mindepth 1 ! -name '*.dist-info' ! -name '__pycache__' ! -name bin -exec cp -r {} . \;
+          ls
+
+      - name: Build Android App Bundle
+        run: python setup.py bdist_apps --requirements-path requirements-android.txt
+        env:
+          PYTHONUNBUFFERED: '1'
+
+      - name: Convert .aab to a universal APK
+        run: |
+          ls -l dist
+          curl -fL https://github.com/google/bundletool/releases/download/1.17.2/bundletool-all-1.17.2.jar -o bundletool.jar
+          keytool -genkeypair -keystore debug.keystore -storepass android -keypass android \
+            -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Android Debug,O=Android,C=US"
+          AAB=$(ls dist/*.aab | head -1)
+          java -jar bundletool.jar build-apks --bundle="$AAB" --output=app.apks --mode=universal \
+            --ks=debug.keystore --ks-key-alias=androiddebugkey --ks-pass=pass:android --key-pass=pass:android
+          unzip -o app.apks universal.apk
+          mv universal.apk CapsuleStrike.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CapsuleStrike-APK
+          path: CapsuleStrike.apk
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-output
+          path: |
+            dist
+            build
+          if-no-files-found: ignore

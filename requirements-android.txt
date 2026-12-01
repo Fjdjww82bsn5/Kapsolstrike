@@ -1,0 +1,3 @@
+# Used only by `python setup.py bdist_apps` (Android). The CI workflow downloads the wheel into ./wheels
+-f wheels
+panda3d
